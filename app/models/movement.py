@@ -58,6 +58,9 @@ class Movement(BaseModel, UUIDMixin, TimestampMixin):
     operation_date = Column(Date, nullable=False, index=True)
     document_number = Column(String(100))
     comment = Column(Text)
+    # Inventory only: the warehouse day the stock was counted on, when the
+    # count was entered later (its difference is booked on operation_date).
+    counted_on = Column(Date)
     # Set when the movement was booked by an import (Transplaner, Saldo Palet).
     import_uuid = Column(
         UUID(as_uuid=True),

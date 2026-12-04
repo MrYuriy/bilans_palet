@@ -38,6 +38,7 @@ def movement_out(movement: Movement) -> MovementOut:
         document_number=movement.document_number,
         comment=movement.comment,
         created_at=movement.created_at,
+        counted_on=movement.counted_on,
         lines=movement.lines,
         inventory_lines=(
             [

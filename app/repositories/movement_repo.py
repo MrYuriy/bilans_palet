@@ -60,9 +60,28 @@ class MovementRepository(BaseRepository[Movement]):
         rows = (await self.session.execute(query)).scalars().unique().all()
         return list(rows), (await self.session.execute(total)).scalar_one()
 
-    async def balances(self) -> dict[UUID, int]:
-        """Current stock per carrier type that has any line."""
+    async def balances(self, up_to: date | None = None) -> dict[UUID, int]:
+        """Stock per carrier type that has any line: now, or at the end of the
+        warehouse day ``up_to``."""
         query = select(
             MovementLine.carrier_type_uuid, func.sum(MovementLine.quantity)
         ).group_by(MovementLine.carrier_type_uuid)
+        if up_to is not None:
+            query = query.join(Movement).where(Movement.operation_date <= up_to)
+        return dict((await self.session.execute(query)).all())
+
+    async def counted_after(self, day: date, type_uuids: set[UUID]) -> dict:
+        """The carrier types among ``type_uuids`` counted after ``day`` (by the
+        day the count was taken), with the latest such day."""
+        counted_day = func.coalesce(Movement.counted_on, Movement.operation_date)
+        query = (
+            select(InventoryLine.carrier_type_uuid, func.max(counted_day))
+            .join(Movement, InventoryLine.movement_uuid == Movement.uuid)
+            .where(
+                Movement.type == MovementType.INVENTORY,
+                counted_day > day,
+                InventoryLine.carrier_type_uuid.in_(type_uuids),
+            )
+            .group_by(InventoryLine.carrier_type_uuid)
+        )
         return dict((await self.session.execute(query)).all())

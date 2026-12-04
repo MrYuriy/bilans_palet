@@ -76,6 +76,8 @@ class MovementOut(BaseModel):
     comment: str | None
     created_at: datetime
     lines: list[MovementLineOut]
+    # Inventory only: the day the stock was counted on, when entered later.
+    counted_on: date | None = None
     # Inventory only: the count sheet; None for other movements.
     inventory_lines: list[InventoryLineOut] | None = None
 
@@ -86,8 +88,14 @@ class InventoryLineIn(BaseModel):
 
 
 class InventoryCreate(BaseModel):
-    """A stock count. Dated today; only the counted rows change."""
+    """A stock count. Booked today; only the counted rows change.
 
+    ``counted_on``: a closed warehouse day the stock was counted on, for a count
+    entered days later. It is compared with the stock at the end of that day,
+    so what was booked since stays counted.
+    """
+
+    counted_on: date | None = None
     document_number: str | None = None
     comment: str | None = None
     lines: list[InventoryLineIn]

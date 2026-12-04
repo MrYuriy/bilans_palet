@@ -47,7 +47,9 @@ async function load() {
          .map(
            (m) => `<tr class="click" data-uuid="${m.uuid}">
              <td class="mut">${fmtDate(m.operation_date)}</td>
-             <td class="strong">${esc(m.type_label)}</td>
+             <td class="strong">${esc(m.type_label)}${
+               m.counted_on ? ` <span class="mut">(stan na ${fmtDate(m.counted_on)})</span>` : ""
+             }</td>
              <td>${linesSummary(m)}</td>
              <td>${esc(m.document_number || "")}</td>
              <td class="note" title="${esc(m.comment || "")}">${esc(m.comment || "")}</td>
@@ -84,6 +86,7 @@ async function openDetail(uuid) {
   document.getElementById("d-title").textContent = m.type_label;
   document.getElementById("d-fields").innerHTML = [
     field("Data operacji", fmtDate(m.operation_date)),
+    ...(m.counted_on ? [field("Stan na dobę (spis)", fmtDate(m.counted_on))] : []),
     field("Użytkownik", esc(m.user.username)),
     field("Nr dokumentu", esc(m.document_number || "")),
     field("Wprowadzono", fmtDateTime(m.created_at)),

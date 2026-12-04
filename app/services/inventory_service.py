@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exc import BadRequestException
@@ -11,6 +13,9 @@ from app.services.movement_service import MovementService, clean_text, movement_
 from app.services.operation_catalog import OPERATIONS
 from app.services.settings_service import SettingsService
 
+# How far back a count can be entered ("na dzień").
+MAX_DAYS_BACK = 31
+
 
 class InventoryService:
     """Stock counts (inwentaryzacja), also the starting stock (stan początkowy).
@@ -19,6 +24,11 @@ class InventoryService:
     when it is approved, so the difference is right however long counting took.
     Only the counted rows change; the stock of each becomes exactly what was
     counted. The whole sheet is kept, also the rows that matched.
+
+    A count taken on an earlier day and entered later ("na dzień") is compared
+    with the stock at the end of that (closed) day; the difference is booked
+    today, so what was booked since (imports, shipments) still counts and the
+    closed days stay as they were.
     """
 
     def __init__(self, session: AsyncSession):
@@ -28,11 +38,32 @@ class InventoryService:
     def check_allowed(self, user: User) -> None:
         self.movements.check_allowed(user, OPERATIONS[MovementType.INVENTORY])
 
-    async def sheet(self, user: User) -> list[SheetRowOut]:
+    async def _counted_on(self, value: date | None, today: date) -> date | None:
+        """The earlier day a count was taken on; None for a count of today."""
+        if value is None or value == today:
+            return None
+        if value > today:
+            raise BadRequestException("Data spisu nie może być z przyszłości")
+        if value < today - timedelta(days=MAX_DAYS_BACK):
+            raise BadRequestException(
+                f"Spis można wprowadzić najwyżej {MAX_DAYS_BACK} dni wstecz"
+            )
+        last_closed = await SettingsService(self.session).last_closed_day()
+        if last_closed is None or value > last_closed:
+            raise BadRequestException(
+                f"Doba {value:%d.%m.%Y} nie jest jeszcze zamknięta"
+            )
+        return value
+
+    async def sheet(
+        self, user: User, counted_on: date | None = None
+    ) -> list[SheetRowOut]:
         """An empty count sheet: every active carrier type, with what the system
-        holds now."""
+        holds now or held at the end of ``counted_on``."""
         self.check_allowed(user)
-        balances = await self.movements.repo.balances()
+        today = await SettingsService(self.session).current_day()
+        day = await self._counted_on(counted_on, today)
+        balances = await self.movements.repo.balances(up_to=day)
         return [
             SheetRowOut(
                 group=NamedRef.model_validate(t.group),
@@ -64,7 +95,17 @@ class InventoryService:
         await self.movements.lock.exclusive()
         today = await SettingsService(self.session).current_day()
         await ensure_day_open(self.session, today)
-        balances = await self.movements.repo.balances()
+        counted_on = await self._counted_on(data.counted_on, today)
+        if counted_on is not None:
+            # A later count of the same type would be undone by this one.
+            later = await self.movements.repo.counted_after(counted_on, seen)
+            if later:
+                type_uuid, day = next(iter(later.items()))
+                raise BadRequestException(
+                    f"Typ {types[type_uuid].name} ma już spis z {day:%d.%m.%Y}"
+                    f" — spis z {counted_on:%d.%m.%Y} by go cofnął"
+                )
+        balances = await self.movements.repo.balances(up_to=counted_on)
 
         sheet: list[InventoryLine] = []
         differences: list[MovementLine] = []
@@ -91,6 +132,7 @@ class InventoryService:
             type=MovementType.INVENTORY,
             user_uuid=user.uuid,
             operation_date=today,
+            counted_on=counted_on,
             document_number=clean_text(data.document_number),
             comment=clean_text(data.comment),
             lines=differences,

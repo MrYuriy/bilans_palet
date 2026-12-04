@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter
 
 from app.dependencies import CurrentUserDep, SessionDep
@@ -11,8 +13,11 @@ router = APIRouter(prefix="/inventories", tags=["Inventories"])
 
 
 @router.get("/sheet", response_model=list[SheetRowOut])
-async def count_sheet(session: SessionDep, current_user: CurrentUserDep):
-    return await InventoryService(session).sheet(current_user)
+async def count_sheet(
+    session: SessionDep, current_user: CurrentUserDep, counted_on: date | None = None
+):
+    """The empty sheet, with the stock now or at the end of ``counted_on``."""
+    return await InventoryService(session).sheet(current_user, counted_on)
 
 
 @router.post("", response_model=MovementOut)

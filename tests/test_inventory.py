@@ -1,8 +1,11 @@
 """Stock counts (inwentaryzacja), also the starting stock: the count sheet,
 the difference, and what stays in the history."""
 
+from datetime import timedelta
+
 import pytest
 
+from app.services.day_close_service import DayCloseService
 from tests.conftest import line, login, make_user, move, stock_of, warehouse_today
 
 
@@ -160,3 +163,137 @@ async def test_counts_are_in_the_movement_history(client, admin_headers, carrier
 
     assert [m["type_label"] for m in listed.json()] == ["Inwentaryzacja"]
     assert listed.json()[0]["inventory_lines"][0]["counted_quantity"] == 5
+
+
+# ---------- a count entered later ("na dzień") ----------
+
+TODAY = warehouse_today()
+COUNT_DAY = TODAY - timedelta(days=1)
+
+
+async def counted_yesterday(client, session, headers, carriers):
+    """100 EURO by the end of yesterday (closed), then 30 more today, as an
+    import booked after the count would."""
+    response = await move(
+        client, headers, "OTHER_RECEIPT", line(carriers.euro, 100), day=COUNT_DAY
+    )
+    assert response.status_code == 200, response.text
+    await DayCloseService(session).close_due_days()
+    await receive(client, headers, carriers.euro, 30)
+
+
+async def test_a_count_entered_later_keeps_what_was_booked_since(
+    client, session, admin_headers, carriers
+):
+    await counted_yesterday(client, session, admin_headers, carriers)
+
+    response = await count(
+        client,
+        admin_headers,
+        counted(carriers.euro, 90),
+        counted_on=COUNT_DAY.isoformat(),
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["operation_date"], body["counted_on"]) == (
+        TODAY.isoformat(),
+        COUNT_DAY.isoformat(),
+    )
+    assert body["inventory_lines"][0]["system_quantity"] == 100
+    assert body["lines"][0]["quantity"] == -10
+    # Counted 90 yesterday, 30 came in since.
+    assert (await stock_of(client, admin_headers))["EURO"] == 120
+
+
+async def test_the_closed_day_stays_as_it_was(client, session, admin_headers, carriers):
+    await counted_yesterday(client, session, admin_headers, carriers)
+
+    await count(
+        client,
+        admin_headers,
+        counted(carriers.euro, 90),
+        counted_on=COUNT_DAY.isoformat(),
+    )
+    closed = (
+        await client.get(
+            "/balances/daily",
+            headers=admin_headers,
+            params={"day": COUNT_DAY.isoformat()},
+        )
+    ).json()
+
+    [euro] = [
+        r
+        for g in closed["groups"]
+        for r in g["rows"]
+        if r["carrier_type"]["name"] == "EURO"
+    ]
+    assert euro["closing"] == 100
+
+
+async def test_the_sheet_of_an_earlier_day(client, session, admin_headers, carriers):
+    await counted_yesterday(client, session, admin_headers, carriers)
+
+    rows = (
+        await client.get(
+            "/inventories/sheet",
+            headers=admin_headers,
+            params={"counted_on": COUNT_DAY.isoformat()},
+        )
+    ).json()
+
+    assert rows[0]["system_quantity"] == 100
+
+
+async def test_a_count_of_today_is_an_ordinary_count(client, admin_headers, carriers):
+    await receive(client, admin_headers, carriers.euro, 100)
+
+    response = await count(
+        client, admin_headers, counted(carriers.euro, 96), counted_on=TODAY.isoformat()
+    )
+
+    assert response.json()["counted_on"] is None
+    assert response.json()["lines"][0]["quantity"] == -4
+
+
+@pytest.mark.parametrize(
+    ("day", "message"),
+    [
+        (TODAY + timedelta(days=1), "Data spisu nie może być z przyszłości"),
+        (TODAY - timedelta(days=32), "Spis można wprowadzić najwyżej 31 dni wstecz"),
+        (COUNT_DAY, f"Doba {COUNT_DAY:%d.%m.%Y} nie jest jeszcze zamknięta"),
+    ],
+)
+async def test_invalid_count_days(client, admin_headers, carriers, day, message):
+    response = await count(
+        client, admin_headers, counted(carriers.euro, 1), counted_on=day.isoformat()
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"message": message}
+
+
+async def test_a_later_count_is_not_undone(client, session, admin_headers, carriers):
+    await counted_yesterday(client, session, admin_headers, carriers)
+    await count(client, admin_headers, counted(carriers.euro, 125))
+
+    undoing = await count(
+        client,
+        admin_headers,
+        counted(carriers.euro, 90),
+        counted_on=COUNT_DAY.isoformat(),
+    )
+    other_type = await count(
+        client,
+        admin_headers,
+        counted(carriers.single, 5),
+        counted_on=COUNT_DAY.isoformat(),
+    )
+
+    assert undoing.status_code == 400
+    assert undoing.json() == {
+        "message": f"Typ EURO ma już spis z {TODAY:%d.%m.%Y}"
+        f" — spis z {COUNT_DAY:%d.%m.%Y} by go cofnął"
+    }
+    assert other_type.status_code == 200, other_type.text

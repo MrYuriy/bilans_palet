@@ -4,6 +4,22 @@
 
 const $ = (id) => document.getElementById(id);
 let sheetRows = [];
+let currentDay = null;
+
+// The day the stock was counted on; null: today's count.
+function countedOn() {
+  const value = $("counted-on").value;
+  return value && value !== currentDay ? value : null;
+}
+
+function showCountDay() {
+  const day = countedOn();
+  $("counted-on-hint").textContent = day
+    ? `Spis z wcześniejszej doby: porównanie ze stanem na koniec doby ${fmtDate(day)}. ` +
+      `Różnica zostanie zaksięgowana dziś (${fmtDate(currentDay)}), operacje zaksięgowane ` +
+      "po tej dobie (Saldo Palet, Transplaner, ECOM…) zostaną doliczone, zamknięte doby się nie zmienią."
+    : "Spis na bieżącą dobę: porównanie z aktualnym stanem.";
+}
 
 function differenceCell(tr, row) {
   const raw = tr.querySelector(".c-count").value;
@@ -25,11 +41,18 @@ function differenceCell(tr, row) {
 
 async function loadSheet() {
   setMsg($("msg"), "");
-  sheetRows = await api("/inventories/sheet");
+  showCountDay();
+  try {
+    sheetRows = await api("/inventories/sheet", { query: { counted_on: countedOn() || undefined } });
+  } catch (err) {
+    sheetRows = [];
+    $("sheet").innerHTML = `<tbody><tr><td class="empty">${esc(err.message)}</td></tr></tbody>`;
+    return;
+  }
 
   let group = null;
   $("sheet").innerHTML = `
-    <thead><tr><th>Typ nośnika</th><th class="num">Stan systemowy</th>
+    <thead><tr><th>Typ nośnika</th><th class="num">Stan systemowy${countedOn() ? ` na ${fmtDate(countedOn()).slice(0, 5)}` : ""}</th>
       <th class="num">Policzono</th><th class="num">Różnica</th><th class="num">%</th></tr></thead>
     <tbody>${sheetRows
       .map((r, i) => {
@@ -57,11 +80,12 @@ async function loadSheet() {
 async function loadHistory() {
   const counts = await api("/movements", { query: { type: "INVENTORY", limit: 10 } });
   $("history").innerHTML = counts.length
-    ? `<thead><tr><th>Data</th><th>Różnice</th><th>Nr dokumentu</th><th>Użytkownik</th></tr></thead>
+    ? `<thead><tr><th>Data</th><th>Stan na dobę</th><th>Różnice</th><th>Nr dokumentu</th><th>Użytkownik</th></tr></thead>
        <tbody>${counts
          .map(
            (m) => `<tr class="click" data-uuid="${m.uuid}">
              <td class="mut">${fmtDate(m.operation_date)}</td>
+             <td>${fmtDate(m.counted_on || m.operation_date)}</td>
              <td>${linesSummary(m)}</td>
              <td>${esc(m.document_number || "")}</td>
              <td class="mut">${esc(m.user.username)}</td>
@@ -94,8 +118,9 @@ async function approve(e) {
     return;
   }
   const differences = counted.filter((x) => x.counted !== x.row.system_quantity).length;
+  const day = countedOn();
   const question =
-    "Zatwierdzić spis?\n" +
+    `Zatwierdzić spis${day ? ` ze stanem na dobę ${fmtDate(day)}` : ""}?\n` +
     `Policzone pozycje: ${counted.length}, z różnicą: ${differences}.\n` +
     "Stan tych pozycji zostanie ustawiony na policzoną ilość.";
   if (!confirm(question)) return;
@@ -105,6 +130,7 @@ async function approve(e) {
     const movement = await api("/inventories", {
       method: "POST",
       body: {
+        counted_on: countedOn(),
         document_number: $("document").value,
         comment: $("comment").value,
         lines: counted.map((x) => ({
@@ -136,7 +162,17 @@ async function approve(e) {
   }
 
   const settings = await api("/settings");
-  $("day").textContent = `Spis na dobę: ${fmtDate(settings.current_day)}`;
+  currentDay = settings.current_day;
+  $("day").textContent = `Księgowanie na dobę: ${fmtDate(currentDay)}`;
+  const earliest = new Date(currentDay + "T12:00:00");
+  earliest.setDate(earliest.getDate() - 31);
+  $("counted-on").value = currentDay;
+  $("counted-on").max = currentDay;
+  $("counted-on").min = earliest.toISOString().slice(0, 10);
+  $("counted-on").onchange = () => {
+    if (!$("counted-on").value) $("counted-on").value = currentDay;
+    loadSheet();
+  };
 
   $("count-form").addEventListener("submit", approve);
   await loadSheet();
