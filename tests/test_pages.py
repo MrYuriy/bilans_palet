@@ -49,3 +49,20 @@ async def test_an_unknown_page_is_not_found(client):
     response = await client.get("/app/nie-ma")
 
     assert response.status_code == 404
+
+
+async def test_production_shows_no_banner(client):
+    response = await client.get("/app/pulpit")
+
+    assert "env-banner" not in response.text
+    assert "<title>Pulpit" in response.text
+
+
+async def test_a_test_copy_shows_its_banner(client, monkeypatch):
+    monkeypatch.setitem(templates.env.globals, "env_banner", "TEST")
+
+    for url in ("/", "/app/pulpit"):
+        response = await client.get(url)
+
+        assert '<div class="env-banner">TEST' in response.text
+        assert "<title>[TEST] " in response.text

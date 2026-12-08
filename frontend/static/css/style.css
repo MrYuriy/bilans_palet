@@ -412,3 +412,13 @@ dialog.detail:not([open]) { display: none; }
 
 /* A long comment in a table: one line, the rest in the tooltip. */
 td.note { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A copy that is not production (ENV_BANNER): a red strip over every page. */
+.env-banner {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 1000;
+    height: 26px; line-height: 26px; text-align: center;
+    background: #c62828; color: #fff;
+    font-size: 12px; font-weight: 600; letter-spacing: .06em;
+}
+body.has-env-banner { padding-top: 26px; }
+body.has-env-banner .side { top: 26px; height: calc(100vh - 26px); }

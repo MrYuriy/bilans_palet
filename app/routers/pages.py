@@ -3,6 +3,8 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.templating import Jinja2Templates
 
+from app.core.config import settings
+
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 STATIC_DIR = FRONTEND_DIR / "static"
 
@@ -18,6 +20,7 @@ def _asset_version() -> str:
 
 templates = Jinja2Templates(directory=str(FRONTEND_DIR / "templates"))
 templates.env.globals["asset_version"] = _asset_version()
+templates.env.globals["env_banner"] = settings.app.ENV_BANNER
 
 # HTML shells only: the data comes from the API with the user's token, which
 # also enforces who may see what.

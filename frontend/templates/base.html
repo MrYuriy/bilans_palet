@@ -3,10 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}MONOLIT{% endblock %}</title>
+    <title>{% if env_banner %}[{{ env_banner }}] {% endif %}{% block title %}MONOLIT{% endblock %}</title>
     <link rel="stylesheet" href="/static/css/style.css?v={{ asset_version }}">
 </head>
-<body data-page="{% block page %}{% endblock %}">
+<body data-page="{% block page %}{% endblock %}"{% if env_banner %} class="has-env-banner"{% endif %}>
+    {% if env_banner %}<div class="env-banner">{{ env_banner }} — wersja testowa, zmiany nie trafiają do produkcji</div>{% endif %}
     {% block body %}{% endblock %}
 
     <script src="/static/js/api.js?v={{ asset_version }}"></script>

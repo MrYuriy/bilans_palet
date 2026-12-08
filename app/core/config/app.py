@@ -36,3 +36,6 @@ class AppConfig(BaseConfig):
     SMTP_STARTTLS: bool = True
     # The app's address, put into the mails.
     APP_URL: str = ""
+    # A copy that is not production (e.g. "TEST"): a red strip with this text
+    # on every page and in the tab title. Empty in production.
+    ENV_BANNER: str = ""
