@@ -3,6 +3,7 @@ import logging
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exc import BadRequestException
@@ -35,6 +36,9 @@ class DayCloseService:
         # with it held exclusively no movement of this day is still being written.
         await self.lock.exclusive()
         self.session.add(DayClosure(business_date=day))
+        await self._store_balance(day)
+
+    async def _store_balance(self, day: date) -> None:
         for row in await compute_day(self.session, day):
             self.session.add(
                 DailyBalance(
@@ -44,6 +48,21 @@ class DayCloseService:
                 )
             )
         await self.session.flush()
+
+    async def recompute_closed(self, since: date) -> None:
+        """Store again the balance of every closed day from ``since`` on, after
+        a stock count was booked on one of them. The caller holds the stock lock
+        exclusively and commits."""
+        last_closed = await self.settings.last_closed_day()
+        day = since
+        while last_closed is not None and day <= last_closed:
+            await self.session.execute(
+                delete(DailyBalance)
+                .where(DailyBalance.business_date == day)
+                .execution_options(synchronize_session="fetch")
+            )
+            await self._store_balance(day)
+            day += timedelta(days=1)
 
     async def due_days(self, now: datetime | None = None) -> list[date]:
         """Days that have ended and are not closed yet, oldest first."""

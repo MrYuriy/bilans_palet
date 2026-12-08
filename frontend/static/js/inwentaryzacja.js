@@ -14,10 +14,11 @@ function countedOn() {
 
 function showCountDay() {
   const day = countedOn();
+  $("day").textContent = `Księgowanie na dobę: ${fmtDate(day || currentDay)}`;
   $("counted-on-hint").textContent = day
-    ? `Spis z wcześniejszej doby: porównanie ze stanem na koniec doby ${fmtDate(day)}. ` +
-      `Różnica zostanie zaksięgowana dziś (${fmtDate(currentDay)}), operacje zaksięgowane ` +
-      "po tej dobie (Saldo Palet, Transplaner, ECOM…) zostaną doliczone, zamknięte doby się nie zmienią."
+    ? `Spis z wcześniejszej doby: porównanie ze stanem na koniec doby ${fmtDate(day)} ` +
+      `i zaksięgowanie na tę dobę. Zamknięte doby od ${fmtDate(day)} zostaną przeliczone, ` +
+      "operacje zaksięgowane po niej (Saldo Palet, Transplaner, ECOM…) zostaną doliczone."
     : "Spis na bieżącą dobę: porównanie z aktualnym stanem.";
 }
 
@@ -80,15 +81,15 @@ async function loadSheet() {
 async function loadHistory() {
   const counts = await api("/movements", { query: { type: "INVENTORY", limit: 10 } });
   $("history").innerHTML = counts.length
-    ? `<thead><tr><th>Data</th><th>Stan na dobę</th><th>Różnice</th><th>Nr dokumentu</th><th>Użytkownik</th></tr></thead>
+    ? `<thead><tr><th>Stan na dobę</th><th>Różnice</th><th>Nr dokumentu</th><th>Użytkownik</th><th>Wprowadzono</th></tr></thead>
        <tbody>${counts
          .map(
            (m) => `<tr class="click" data-uuid="${m.uuid}">
-             <td class="mut">${fmtDate(m.operation_date)}</td>
-             <td>${fmtDate(m.counted_on || m.operation_date)}</td>
+             <td>${fmtDate(m.operation_date)}</td>
              <td>${linesSummary(m)}</td>
              <td>${esc(m.document_number || "")}</td>
              <td class="mut">${esc(m.user.username)}</td>
+             <td class="mut">${fmtDateTime(m.created_at)}</td>
            </tr>`
          )
          .join("")}</tbody>`
@@ -120,7 +121,7 @@ async function approve(e) {
   const differences = counted.filter((x) => x.counted !== x.row.system_quantity).length;
   const day = countedOn();
   const question =
-    `Zatwierdzić spis${day ? ` ze stanem na dobę ${fmtDate(day)}` : ""}?\n` +
+    `Zatwierdzić spis${day ? ` na dobę ${fmtDate(day)} (zamknięte doby od niej zostaną przeliczone)` : ""}?\n` +
     `Policzone pozycje: ${counted.length}, z różnicą: ${differences}.\n` +
     "Stan tych pozycji zostanie ustawiony na policzoną ilość.";
   if (!confirm(question)) return;
@@ -163,7 +164,6 @@ async function approve(e) {
 
   const settings = await api("/settings");
   currentDay = settings.current_day;
-  $("day").textContent = `Księgowanie na dobę: ${fmtDate(currentDay)}`;
   const earliest = new Date(currentDay + "T12:00:00");
   earliest.setDate(earliest.getDate() - 31);
   $("counted-on").value = currentDay;

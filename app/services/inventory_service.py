@@ -8,7 +8,7 @@ from app.models.movement import Movement, MovementLine, MovementType
 from app.models.user import User
 from app.schemas.common import NamedRef
 from app.schemas.movement import InventoryCreate, MovementOut, SheetRowOut
-from app.services.day_close_service import ensure_day_open
+from app.services.day_close_service import DayCloseService, ensure_day_open
 from app.services.movement_service import MovementService, clean_text, movement_out
 from app.services.operation_catalog import OPERATIONS
 from app.services.settings_service import SettingsService
@@ -26,9 +26,9 @@ class InventoryService:
     counted. The whole sheet is kept, also the rows that matched.
 
     A count taken on an earlier day and entered later ("na dzień") is compared
-    with the stock at the end of that (closed) day; the difference is booked
-    today, so what was booked since (imports, shipments) still counts and the
-    closed days stay as they were.
+    with the stock at the end of that (closed) day and booked on it, as if it
+    had been entered then: the closed days from it on are balanced again, and
+    what was booked after it (imports, shipments) still counts.
     """
 
     def __init__(self, session: AsyncSession):
@@ -94,9 +94,10 @@ class InventoryService:
         # and recording the difference.
         await self.movements.lock.exclusive()
         today = await SettingsService(self.session).current_day()
-        await ensure_day_open(self.session, today)
         counted_on = await self._counted_on(data.counted_on, today)
-        if counted_on is not None:
+        if counted_on is None:
+            await ensure_day_open(self.session, today)
+        else:
             # A later count of the same type would be undone by this one.
             later = await self.movements.repo.counted_after(counted_on, seen)
             if later:
@@ -131,7 +132,7 @@ class InventoryService:
         movement = Movement(
             type=MovementType.INVENTORY,
             user_uuid=user.uuid,
-            operation_date=today,
+            operation_date=counted_on or today,
             counted_on=counted_on,
             document_number=clean_text(data.document_number),
             comment=clean_text(data.comment),
@@ -140,6 +141,8 @@ class InventoryService:
         )
         self.session.add(movement)
         await self.session.flush()
+        if counted_on is not None:
+            await DayCloseService(self.session).recompute_closed(counted_on)
 
         # Read it back whole; see MovementService.create for why expunge.
         self.session.expunge(movement)

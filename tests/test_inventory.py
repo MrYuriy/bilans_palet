@@ -196,8 +196,9 @@ async def test_a_count_entered_later_keeps_what_was_booked_since(
 
     assert response.status_code == 200, response.text
     body = response.json()
+    # Booked on the day it was counted on, not today.
     assert (body["operation_date"], body["counted_on"]) == (
-        TODAY.isoformat(),
+        COUNT_DAY.isoformat(),
         COUNT_DAY.isoformat(),
     )
     assert body["inventory_lines"][0]["system_quantity"] == 100
@@ -206,7 +207,24 @@ async def test_a_count_entered_later_keeps_what_was_booked_since(
     assert (await stock_of(client, admin_headers))["EURO"] == 120
 
 
-async def test_the_closed_day_stays_as_it_was(client, session, admin_headers, carriers):
+async def daily_euro(client, headers, day):
+    balance = (
+        await client.get(
+            "/balances/daily", headers=headers, params={"day": day.isoformat()}
+        )
+    ).json()
+    [euro] = [
+        r
+        for g in balance["groups"]
+        for r in g["rows"]
+        if r["carrier_type"]["name"] == "EURO"
+    ]
+    return euro
+
+
+async def test_the_closed_day_is_balanced_again(
+    client, session, admin_headers, carriers
+):
     await counted_yesterday(client, session, admin_headers, carriers)
 
     await count(
@@ -215,21 +233,39 @@ async def test_the_closed_day_stays_as_it_was(client, session, admin_headers, ca
         counted(carriers.euro, 90),
         counted_on=COUNT_DAY.isoformat(),
     )
-    closed = (
-        await client.get(
-            "/balances/daily",
-            headers=admin_headers,
-            params={"day": COUNT_DAY.isoformat()},
-        )
-    ).json()
+    euro = await daily_euro(client, admin_headers, COUNT_DAY)
 
-    [euro] = [
-        r
-        for g in closed["groups"]
-        for r in g["rows"]
-        if r["carrier_type"]["name"] == "EURO"
-    ]
-    assert euro["closing"] == 100
+    assert (euro["corrections"], euro["closing"]) == (-10, 90)
+
+
+async def test_the_closed_days_after_it_are_balanced_again(
+    client, session, admin_headers, carriers
+):
+    two_days_ago = TODAY - timedelta(days=2)
+    await move(
+        client,
+        admin_headers,
+        "OTHER_RECEIPT",
+        line(carriers.euro, 100),
+        day=two_days_ago,
+    )
+    await move(
+        client, admin_headers, "OTHER_RECEIPT", line(carriers.euro, 20), day=COUNT_DAY
+    )
+    await DayCloseService(session).close_due_days()
+
+    response = await count(
+        client,
+        admin_headers,
+        counted(carriers.euro, 90),
+        counted_on=two_days_ago.isoformat(),
+    )
+
+    assert response.status_code == 200, response.text
+    assert (await daily_euro(client, admin_headers, two_days_ago))["closing"] == 90
+    yesterday = await daily_euro(client, admin_headers, COUNT_DAY)
+    assert (yesterday["opening"], yesterday["closing"]) == (90, 110)
+    assert (await stock_of(client, admin_headers))["EURO"] == 110
 
 
 async def test_the_sheet_of_an_earlier_day(client, session, admin_headers, carriers):

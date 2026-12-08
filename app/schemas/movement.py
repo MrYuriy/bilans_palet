@@ -91,8 +91,8 @@ class InventoryCreate(BaseModel):
     """A stock count. Booked today; only the counted rows change.
 
     ``counted_on``: a closed warehouse day the stock was counted on, for a count
-    entered days later. It is compared with the stock at the end of that day,
-    so what was booked since stays counted.
+    entered days later. It is compared with the stock at the end of that day
+    and booked on it; what was booked after it stays counted.
     """
 
     counted_on: date | None = None
